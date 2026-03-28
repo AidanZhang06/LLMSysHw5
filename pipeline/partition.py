@@ -58,7 +58,17 @@ def _split_module(modules: nn.Sequential) -> Tuple[List[nn.Sequential], List[tor
     current_device = None
     for name, module in modules.named_children():
         # BEGIN_HW5_2_1
-        raise NotImplementedError("Module Splitting Not Implemented Yet")
+        module_device = module.device if isinstance(module, WithDevice) else _retrieve_device(module)
+
+        if current_device is None:
+            current_device = module_device
+        elif module_device != current_device:
+            partitions.append(_assemble_partition(current_partition))
+            devices.append(current_device)
+            current_partition = []
+            current_device = module_device
+
+        current_partition.append(module)
         # END_HW5_2_1
 
     if current_device is not None:

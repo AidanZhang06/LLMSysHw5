@@ -12,7 +12,7 @@ import numpy as np
 def run_and_log(command, log_path, cwd):
     print(f"[run] {' '.join(command)}")
     with open(log_path, "w") as f:
-        proc = subprocess.Popen(command, cwd=cwd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
+        proc = subprocess.Popen(command, cwd=cwd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, universal_newlines=True)
         assert proc.stdout is not None
         for line in proc.stdout:
             sys.stdout.write(line)
@@ -89,6 +89,8 @@ def main():
     parser.add_argument("--warmup-epochs", type=int, default=1)
     parser.add_argument("--pipeline-batch-size", type=int, default=96)
     parser.add_argument("--pipeline-n-chunk", type=int, default=2)
+    parser.add_argument("--dp-single-batch-size", type=int, default=64)
+    parser.add_argument("--dp-multi-batch-size", type=int, default=128)
     parser.add_argument("--mode", type=str, choices=["student", "grader"], default="student")
     parser.add_argument("--dp-time-threshold", type=float, default=1.5)
     parser.add_argument("--dp-throughput-threshold", type=float, default=1.5)
@@ -124,8 +126,8 @@ def main():
 
     # Use different log names for fast mode
     suffix = f"_fast{args.max_batches}" if args.max_batches > 0 else ""
-    dp_single_log = perf_dir / f"dp_ws1_b64{suffix}.log"
-    dp_multi_log = perf_dir / f"dp_ws2_b128{suffix}.log"
+    dp_single_log = perf_dir / f"dp_ws1_b{args.dp_single_batch_size}{suffix}.log"
+    dp_multi_log = perf_dir / f"dp_ws2_b{args.dp_multi_batch_size}{suffix}.log"
     mp_log = perf_dir / f"pp_model_b{args.pipeline_batch_size}{suffix}.log"
     pp_log = perf_dir / f"pp_pipeline_b{args.pipeline_batch_size}_n{args.pipeline_n_chunk}{suffix}.log"
 
@@ -141,13 +143,13 @@ def main():
     if not args.skip_dp:
         if should_run(dp_single_log):
             run_and_log(
-                [py, "project/run_data_parallel.py", "--world_size", "1", "--batch_size", "64", "--n_epochs", str(args.epochs), "--benchmark_only"] + max_batches_args,
+                [py, "project/run_data_parallel.py", "--world_size", "1", "--batch_size", str(args.dp_single_batch_size), "--n_epochs", str(args.epochs), "--benchmark_only"] + max_batches_args,
                 dp_single_log,
                 root,
             )
         if should_run(dp_multi_log):
             run_and_log(
-                [py, "project/run_data_parallel.py", "--world_size", "2", "--batch_size", "128", "--n_epochs", str(args.epochs), "--benchmark_only"] + max_batches_args,
+                [py, "project/run_data_parallel.py", "--world_size", "2", "--batch_size", str(args.dp_multi_batch_size), "--n_epochs", str(args.epochs), "--benchmark_only"] + max_batches_args,
                 dp_multi_log,
                 root,
             )

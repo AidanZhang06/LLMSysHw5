@@ -9,7 +9,7 @@ from transformers.modeling_outputs import (
     CausalLMOutputWithCrossAttentions
 )
 
-from transformers import AutoConfig, GPT2Model, GPT2PreTrainedModel
+from transformers import AutoConfig, GPT2LMHeadModel, GPT2Model, GPT2PreTrainedModel
 
 from .pipe import Pipe
 from .partition import WithDevice, _retrieve_device
@@ -241,7 +241,11 @@ class GPT2ModelCustom(GPT2Model):
 
 
 class GPT2LMHeadModelCustom(GPT2PreTrainedModel):
-    _tied_weights_keys = ["lm_head.weight"]
+    _tied_weights_keys = getattr(
+        GPT2LMHeadModel,
+        "_tied_weights_keys",
+        {"lm_head.weight": "transformer.wte.weight"},
+    )
 
     def __init__(self, config, transformer=None):
         super().__init__(config)

@@ -1,0 +1,40 @@
+{
+  "config": {
+    "epochs": 3,
+    "warmup_epochs_dropped": 1,
+    "pipeline_batch_size": 96,
+    "pipeline_n_chunk": 2
+  },
+  "data_parallel": {
+    "single_gpu": {
+      "time_mean": NaN,
+      "time_std": NaN,
+      "tok_mean": NaN,
+      "tok_std": NaN
+    },
+    "two_gpu": {
+      "time_mean": NaN,
+      "time_std": NaN,
+      "tok_mean": NaN,
+      "tok_std": NaN
+    },
+    "speedup_time_reduction_x": NaN,
+    "speedup_throughput_x": NaN
+  },
+  "pipeline_parallel": {
+    "model_parallel": {
+      "time_mean": 46.57465386390686,
+      "time_std": 0.010540008544921875,
+      "tok_mean": 13741.380336322265,
+      "tok_std": 3.109722867443452
+    },
+    "pipeline_parallel": {
+      "time_mean": 39.66619825363159,
+      "time_std": 0.018772363662719727,
+      "tok_mean": 16134.64792493742,
+      "tok_std": 7.635858533257306
+    },
+    "speedup_time_reduction_x": 1.1741648031430079,
+    "speedup_throughput_x": 1.17416500599209
+  }
+}

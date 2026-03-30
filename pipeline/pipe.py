@@ -26,7 +26,13 @@ def _clock_cycles(num_batches: int, num_partitions: int) -> Iterable[List[Tuple[
     This function should yield schedules for each clock cycle.
     '''
     # BEGIN_HW5_2_1
-    raise NotImplementedError("Schedule Generation Not Implemented Yet")
+    for clock in range(num_batches + num_partitions - 1):
+        schedule = []
+        for partition_idx in range(num_partitions):
+            batch_idx = clock - partition_idx
+            if 0 <= batch_idx < num_batches:
+                schedule.append((batch_idx, partition_idx))
+        yield schedule
     # END_HW5_2_1
 
 class Pipe(nn.Module):
@@ -53,7 +59,13 @@ class Pipe(nn.Module):
         Please note that you should put the result on the last device. Putting the result on the same device as input x will lead to pipeline parallel training failing.
         '''
         # BEGIN_HW5_2_2
-        raise NotImplementedError("Pipeline Parallel Not Implemented Yet")
+        batches = list(x.split(self.split_size))
+        schedule = _clock_cycles(len(batches), len(self.partitions))
+
+        for clock_schedule in schedule:
+            self.compute(batches, clock_schedule)
+
+        return torch.cat([batch.to(self.devices[-1]) for batch in batches], dim=0)
         # END_HW5_2_2
 
     def compute(self, batches, schedule: List[Tuple[int, int]]) -> None:
@@ -69,6 +81,27 @@ class Pipe(nn.Module):
         devices = self.devices
 
         # BEGIN_HW5_2_2
-        raise NotImplementedError("Pipeline Parallel Not Implemented Yet")
+        batch_index_by_partition = {}
+
+        for batch_idx, partition_idx in schedule:
+            partition = partitions[partition_idx]
+            device = devices[partition_idx]
+            microbatch = batches[batch_idx]
+
+            task = Task(lambda partition=partition, device=device, microbatch=microbatch: partition(microbatch.to(device)))
+            self.in_queues[partition_idx].put(task)
+            batch_index_by_partition[partition_idx] = batch_idx
+
+        for _, partition_idx in schedule:
+            ok, payload = self.out_queues[partition_idx].get()
+            if not ok:
+                if payload is None:
+                    raise RuntimeError("Worker terminated unexpectedly")
+
+                _, exc_value, exc_traceback = payload
+                raise exc_value.with_traceback(exc_traceback)
+
+            _, result_batch = payload
+            batches[batch_index_by_partition[partition_idx]] = result_batch
         # END_HW5_2_2
 

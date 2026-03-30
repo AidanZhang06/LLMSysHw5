@@ -32,7 +32,12 @@ def average_gradients(model):
     3. Average the gradients over the world_size (total number of devices)
     '''
     # BEGIN_HW5_1_2
-    raise NotImplementedError("Data Parallel Not Implemented Yet")
+    world_size = dist.get_world_size()
+    for param in model.parameters():
+        if param.grad is None:
+            continue
+        dist.all_reduce(param.grad.data, op=dist.ReduceOp.SUM)
+        param.grad.data /= world_size
     # END_HW5_1_2
 
 def setup(rank, world_size, backend):
@@ -42,7 +47,11 @@ def setup(rank, world_size, backend):
     2. Use `torch.distributed` to init the process group
     '''
     # BEGIN_HW5_1_2
-    raise NotImplementedError("Data Parallel Not Implemented Yet")
+    os.environ['MASTER_ADDR'] = '127.0.0.1'
+    os.environ['MASTER_PORT'] = '11868'
+    # Ensure each spawned process owns a single CUDA device.
+    torch.cuda.set_device(rank)
+    dist.init_process_group(backend=backend, rank=rank, world_size=world_size)
     # END_HW5_1_2
 
 
@@ -62,6 +71,12 @@ def run_dp(
     config = AutoConfig.from_pretrained('gpt2')
     config.save_pretrained(workdir)
     
+    # In pytest mode we only need one synchronized batch to save gradients.
+    if pytest_mode:
+        batch_size = min(batch_size, 16)
+        if max_batches == 0:
+            max_batches = 1
+
     ### Distributed Training Setup
     setup(rank, world_size, backend)
     
@@ -105,68 +120,72 @@ def run_dp(
     total_time = []
     total_tokens_per_sec = []
 
-    for epoch_idx in range(n_epochs):
-        desc = f'rank {rank}/{world_size} epoch {epoch_idx}/{n_epochs}'
+    try:
+        for epoch_idx in range(n_epochs):
+            desc = f'rank {rank}/{world_size} epoch {epoch_idx}/{n_epochs}'
 
-        start = time.time()
-        avg_tokens_per_sec, _  = train(
-                                    model=model,
-                                    optimizer=optimizer,
-                                    examples=train_loader,
-                                    batch_size=batch_size,
-                                    collate_fn=collate_fn,
-                                    desc=desc,
-                                    rank=rank,
-                                    average_gradients_fn=average_gradients,
-                                    max_batches=max_batches)
-        end = time.time()
+            start = time.time()
+            avg_tokens_per_sec, _  = train(
+                                        model=model,
+                                        optimizer=optimizer,
+                                        examples=train_loader,
+                                        batch_size=batch_size,
+                                        collate_fn=collate_fn,
+                                        desc=desc,
+                                        rank=rank,
+                                        average_gradients_fn=average_gradients,
+                                        max_batches=max_batches)
+            end = time.time()
+            if not pytest_mode:
+                training_time = end - start
+                print(f'Epoch {epoch_idx} on Rank {rank}: Training Time = {training_time}, Tokens_per_sec = {avg_tokens_per_sec}')
+                total_time.append(training_time)
+                total_tokens_per_sec.append(avg_tokens_per_sec)
+
+                if not benchmark_only:
+                    validation_loss = evaluate_loss(
+                        model=model,
+                        examples=val_loader,
+                        batch_size=batch_size,
+                        collate_fn=collate_fn,
+                        desc=desc)
+
+                    print(f'Epoch {epoch_idx} on Rank {rank}: Validation Loss = {validation_loss}')
+
+                    gen_sents = generate(
+                        model=model,
+                        examples=dataset['test'],
+                        src_key=src_key,
+                        tgt_key=tgt_key,
+                        tokenizer=tokenizer,
+                        model_max_length=model_max_length,
+                        device=rank,
+                        desc=desc)
+
+                    gen_examples = []
+                    for example, gen_sent in zip(dataset['test'], gen_sents):
+                        gen_examples.append({'example': example, 'gen': gen_sent})
+                    json.dump(gen_examples, open(
+                        f'{workdir}/rank{rank}_gen_epoch{epoch_idx}.json', 'w'), indent=4)
+
+                    eval_scores = evaluate_bleu(
+                        examples=dataset['test'], gen_sents=gen_sents, tgt_key=tgt_key)
+                    print(f'Epoch {epoch_idx} on Rank {rank}: {eval_scores}')
+
+                    json.dump(
+                        {'validation_loss': validation_loss, **eval_scores, 'training_time': training_time, 'tokens_per_sec': avg_tokens_per_sec},
+                        open(f'{workdir}/rank{rank}_results_epoch{epoch_idx}.json', 'w'))
+            else:
+                save_grad_weights(model, rank)
+                break
         if not pytest_mode:
-            training_time = end - start
-            print(f'Epoch {epoch_idx} on Rank {rank}: Training Time = {training_time}, Tokens_per_sec = {avg_tokens_per_sec}')
-            total_time.append(training_time)
-            total_tokens_per_sec.append(avg_tokens_per_sec)
-
-            if not benchmark_only:
-                validation_loss = evaluate_loss(
-                    model=model,
-                    examples=val_loader,
-                    batch_size=batch_size,
-                    collate_fn=collate_fn,
-                    desc=desc)
-
-                print(f'Epoch {epoch_idx} on Rank {rank}: Validation Loss = {validation_loss}')
-
-                gen_sents = generate(
-                    model=model,
-                    examples=dataset['test'],
-                    src_key=src_key,
-                    tgt_key=tgt_key,
-                    tokenizer=tokenizer,
-                    model_max_length=model_max_length,
-                    device=rank,
-                    desc=desc)
-
-                gen_examples = []
-                for example, gen_sent in zip(dataset['test'], gen_sents):
-                    gen_examples.append({'example': example, 'gen': gen_sent})
-                json.dump(gen_examples, open(
-                    f'{workdir}/rank{rank}_gen_epoch{epoch_idx}.json', 'w'), indent=4)
-
-                eval_scores = evaluate_bleu(
-                    examples=dataset['test'], gen_sents=gen_sents, tgt_key=tgt_key)
-                print(f'Epoch {epoch_idx} on Rank {rank}: {eval_scores}')
-
-                json.dump(
-                    {'validation_loss': validation_loss, **eval_scores, 'training_time': training_time, 'tokens_per_sec': avg_tokens_per_sec},
-                    open(f'{workdir}/rank{rank}_results_epoch{epoch_idx}.json', 'w'))
-        else:
-            save_grad_weights(model, rank)
-            break
-    if not pytest_mode:
-        # You only get the average training time and tokens_per_second per device
-        # To compute the throughput, you need to sum up the tokens_per_sec across all the devices based on epochs
-        print(f'Rank {rank} training time: avg:{np.mean(total_time)}, std:{np.std(total_time)}, \
-        tokens_per_second: avg: {np.mean(total_tokens_per_sec)}, std:{np.std(total_tokens_per_sec)}')
+            # You only get the average training time and tokens_per_second per device
+            # To compute the throughput, you need to sum up the tokens_per_sec across all the devices based on epochs
+            print(f'Rank {rank} training time: avg:{np.mean(total_time)}, std:{np.std(total_time)}, \
+            tokens_per_second: avg: {np.mean(total_tokens_per_sec)}, std:{np.std(total_tokens_per_sec)}')
+    finally:
+        if dist.is_initialized():
+            dist.destroy_process_group()
 
 
 if __name__ == '__main__':
@@ -197,8 +216,30 @@ if __name__ == '__main__':
     2. You should start the processes to work and terminate resources properly
     '''
     # BEGIN_HW5_1_3
-    world_size = None  # TODO: Define the number of GPUs
-    backend = None  # TODO: Define your backend for communication, we suggest using 'nccl'
+    world_size = args.world_size
+    backend = 'nccl'
 
-    raise NotImplementedError("Data Parallel Not Implemented Yet")
+    for rank in range(world_size):
+        process = Process(
+            target=run_dp,
+            args=(
+                rank,
+                world_size,
+                backend,
+                args.dataset,
+                args.model_max_length,
+                args.n_epochs,
+                args.batch_size,
+                args.learning_rate,
+                args.benchmark_only,
+                args.max_batches,
+                PYTEST,
+            ),
+        )
+        process.start()
+        processes.append(process)
+
+    for process in processes:
+        process.join()
+
     # END_HW5_1_3
